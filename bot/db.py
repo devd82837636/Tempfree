@@ -13,6 +13,7 @@ db = _client[config.MONGO_DB] if _client else None
 if db is not None:
     users, mailboxes, messages = db.users, db.mailboxes, db.messages
     channels, joinreq, settings = db.channels, db.join_requests, db.settings
+    support = db.support
 
 _S = {}
 _VIP = set()  # users with hidden unlimited access
@@ -83,13 +84,68 @@ async def set_vip(uid, flag):
 
 
 # ---------- users ----------
-async def upsert_user(u):
-    await users.update_one(
+async def upsert_user(u, ref=None):
+    """Returns True if this user is new."""
+    ins = {"joined": utcnow(), "banned": False}
+    if ref:
+        ins["ref_by"] = ref
+    r = await users.update_one(
         {"_id": u.id},
-        {"$set": {"name": u.full_name, "username": u.username},
-         "$setOnInsert": {"joined": utcnow(), "banned": False}},
+        {"$set": {"name": u.full_name, "username": u.username}, "$setOnInsert": ins},
         upsert=True,
     )
+    return r.upserted_id is not None
+
+
+async def user_exists(uid):
+    return await users.count_documents({"_id": uid}, limit=1) > 0
+
+
+async def get_user(uid):
+    return await users.find_one({"_id": uid})
+
+
+async def find_user(key):
+    key = key.strip()
+    if key.isdigit():
+        return await get_user(int(key))
+    return await users.find_one({"username": key.lstrip("@")})
+
+
+async def limits_for(uid):
+    """(gen_limit, recv_limit) for today. None = unlimited."""
+    if is_unlimited(uid):
+        return None, None
+    u = await users.find_one({"_id": uid}, {"boost_until": 1}) or {}
+    bu = u.get("boost_until")
+    if bu and bu > utcnow():
+        return config.BOOST_GEN, config.BOOST_RECV
+    return _S["daily_gen"], _S["daily_recv"]
+
+
+async def boost_until(uid):
+    u = await users.find_one({"_id": uid}, {"boost_until": 1}) or {}
+    bu = u.get("boost_until")
+    return bu if bu and bu > utcnow() else None
+
+
+async def credit_referral(uid):
+    """Called once the invited user passed force-sub. Returns (referrer_id, boost_until) or None."""
+    r = await users.find_one_and_update(
+        {"_id": uid, "ref_by": {"$exists": True}, "ref_credited": {"$ne": True}},
+        {"$set": {"ref_credited": True}})
+    if not r:
+        return None
+    ref = r["ref_by"]
+    now = utcnow()
+    cur = (await users.find_one({"_id": ref}, {"boost_until": 1}) or {}).get("boost_until")
+    until = max(now, cur or now) + timedelta(days=config.BOOST_DAYS)
+    await users.update_one({"_id": ref}, {"$set": {"boost_until": until}, "$inc": {"ref_count": 1}})
+    return ref, until
+
+
+async def add_support(uid, text):
+    await support.insert_one({"user_id": uid, "text": text[:3000], "at": utcnow()})
 
 
 async def is_banned(uid):
