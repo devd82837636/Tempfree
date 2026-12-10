@@ -49,3 +49,8 @@ def fmt_mail(address, sender, subject, body, otp=None, limit=2500):
         out += f"🔑 Possible OTP: <code>{otp}</code>\n"
     out += f"\n{esc(body) or '(empty body)'}"
     return out
+
+
+def ist(dt):
+    from datetime import timedelta
+    return (dt + timedelta(hours=5, minutes=30)).strftime("%d %b, %I:%M %p IST")
