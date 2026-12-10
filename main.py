@@ -9,7 +9,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat
 from aiohttp import web
 
-from bot import config, db, handlers_admin, handlers_user
+from bot import config, db, handlers_admin, handlers_admin2, handlers_user
 from bot.manager import Manager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -23,6 +23,8 @@ USER_CMDS = [
     BotCommand(command="refresh", description="Inbox check"),
     BotCommand(command="delete", description="Mails delete"),
     BotCommand(command="limits", description="Aaj ka usage"),
+    BotCommand(command="invite", description="Invite & limit badhao"),
+    BotCommand(command="support", description="Support se baat karo"),
     BotCommand(command="providers", description="Mail services"),
     BotCommand(command="help", description="Help"),
 ]
@@ -57,6 +59,7 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp["manager"] = manager
     dp.include_router(handlers_admin.router)
+    dp.include_router(handlers_admin2.router)
     dp.include_router(handlers_user.router)
 
     app = web.Application()
