@@ -29,3 +29,8 @@ PROVIDER_MIN_GAP = float(os.getenv("PROVIDER_MIN_GAP", "2"))
 TICK_SECONDS = 5  # DB-only scheduler tick, NOT provider polling
 
 SELF_URL = os.getenv("RENDER_EXTERNAL_URL", "")
+
+# Referral boost: each verified invite = BOOST_DAYS days of higher limits
+BOOST_DAYS = _i("BOOST_DAYS", 5)
+BOOST_GEN = _i("BOOST_GEN_LIMIT", 100)    # mails/day while boosted
+BOOST_RECV = _i("BOOST_RECV_LIMIT", 500)  # received messages/day while boosted
