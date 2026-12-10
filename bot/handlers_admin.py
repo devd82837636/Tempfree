@@ -40,7 +40,9 @@ class A(StatesGroup):
 def panel_kb():
     b = InlineKeyboardBuilder()
     for t, c in [("📊 Stats", "stats"), ("📢 Broadcast", "bc"), ("🚫 Ban", "ban"), ("✅ Unban", "unban"),
-                 ("📡 Force-Sub Channels", "chs"), ("🔌 Providers", "prov"), ("⚙️ Limits", "lim"), ("🎁 Full Access", "vip")]:
+                 ("📡 Force-Sub Channels", "chs"), ("🔌 Providers", "prov"), ("⚙️ Limits", "lim"), ("🎁 Full Access", "vip"),
+                 ("👤 User Info", "uinfo"), ("💬 Reply to user", "reply"), ("🔑 API Keys", "keys"),
+                 ("💾 Backup", "backup"), ("♻️ Restore", "restore")]:
         b.button(text=t, callback_data=f"adm:{c}")
     b.adjust(2)
     return b.as_markup()
@@ -52,7 +54,12 @@ def back_kb():
     return b.as_markup()
 
 
-PANEL = "🛠 <b>Admin Panel</b>\nSab admin features yahin hain."
+PANEL = ("🛠 <b>Admin Panel</b>\nSab admin features yahin hain.\n\n"
+         "<b>Typed commands (sirf admin):</b>\n"
+         "<code>/userinfo id|@username</code>\n"
+         "<code>/broadcast text</code> (ya kisi message pe reply karke /broadcast)\n"
+         "<code>/reply user_id text</code>\n"
+         "<code>/api_keys</code> · <code>/backup</code> · <code>/restore</code> (backup file pe reply)")
 
 
 @router.message(Command("cancel"))
@@ -83,7 +90,10 @@ async def stats(cb: CallbackQuery):
     active = await db.count_active()
     created = await db.mailboxes.count_documents({})
     chs = len(await db.list_channels())
+    boosted = await db.users.count_documents({"boost_until": {"$gt": db.utcnow()}})
+    refs = await db.users.count_documents({"ref_credited": True})
     await cb.message.edit_text(
+        f"🚀 Boosted users: {boosted} · 🔗 Total referrals: {refs} · 🎁 Full access: {len(db.vip_ids())}\n"
         f"📊 <b>Stats</b>\n👥 Users: {total}\n🚫 Banned: {banned}\n🟢 Aaj mail banane wale: {today_new}\n"
         f"📬 Active mailboxes: {active}\n📧 Total mails created: {created}\n📡 Force-sub channels: {chs}",
         reply_markup=back_kb())
