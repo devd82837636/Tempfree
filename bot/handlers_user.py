@@ -1,25 +1,34 @@
 import asyncio
 import logging
+import time
 from collections import defaultdict
+from urllib.parse import quote
 
 from aiogram import BaseMiddleware, F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import (CallbackQuery, ChatJoinRequest, KeyboardButton, Message,
-                           ReplyKeyboardMarkup)
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton, InlineKeyboardMarkup,
+                           KeyboardButton, Message, ReplyKeyboardMarkup)
 
 from . import config, db, forcesub, providers
 from .manager import Manager
-from .utils import esc
+from .utils import esc, ist
 
 log = logging.getLogger(__name__)
 router = Router()
 NEW_BTN = "📧 New Mail"
 KB = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=NEW_BTN)]], resize_keyboard=True, is_persistent=True)
 _locks = defaultdict(asyncio.Lock)
+_last_support = {}
+
+
+class Sup(StatesGroup):
+    waiting = State()
 
 
 class Gate(BaseMiddleware):
-    """Ban check + multi force-subscribe for every user interaction."""
+    """Ban check + multi force-subscribe + referral credit for every user interaction."""
 
     async def __call__(self, handler, event, data):
         user = event.from_user
@@ -27,7 +36,16 @@ class Gate(BaseMiddleware):
             return
         if user is None or user.id in config.ADMIN_IDS:
             return await handler(event, data)
-        await db.upsert_user(user)
+
+        ref = None  # /start ref_<id>
+        if isinstance(event, Message) and event.text and event.text.startswith("/start "):
+            p = event.text.split(maxsplit=1)[1].strip()
+            if p.startswith("ref_") and p[4:].isdigit():
+                ref = int(p[4:])
+                if ref == user.id or not await db.user_exists(ref):
+                    ref = None
+        await db.upsert_user(user, ref)
+
         reply = event.answer if isinstance(event, Message) else event.message.answer
         if await db.is_banned(user.id):
             await reply("🚫 Tum is bot se ban ho.")
@@ -42,7 +60,21 @@ class Gate(BaseMiddleware):
             if isinstance(event, CallbackQuery):
                 await event.answer()
             return
+        await credit(data["bot"], user.id)
         return await handler(event, data)
+
+
+async def credit(bot, uid):
+    """Invited user is verified -> reward the inviter (once)."""
+    res = await db.credit_referral(uid)
+    if res:
+        rid, until = res
+        try:
+            await bot.send_message(
+                rid, f"🎉 Tumhare invite se ek naya user join hua!\n"
+                     f"🚀 {config.BOOST_GEN} mails/day unlock hue.\n⏳ Active till: {ist(until)}")
+        except Exception:
+            pass
 
 
 router.message.outer_middleware(Gate())
@@ -62,6 +94,7 @@ async def verify(cb: CallbackQuery):
     if miss:
         await cb.answer("❌ Abhi sab channels join/request nahi kiye.", show_alert=True)
         return
+    await credit(cb.bot, cb.from_user.id)
     await cb.answer("✅ Verified!")
     try:
         await cb.message.delete()
@@ -75,6 +108,7 @@ WELCOME = (
     "Neeche <b>📧 New Mail</b> dabao, turant ek temporary email mil jayega. "
     "Mail aate hi yahin auto-forward hogi (OTP bhi detect hota hai).\n\n"
     "📌 Daily limit: <b>{gen}</b> mails create, <b>{recv}</b> messages receive.\n"
+    "🎁 Dosto ko /invite karo aur limit badhao!\n"
     "Saare commands: /help"
 )
 
@@ -94,6 +128,8 @@ async def help_(m: Message):
         "/refresh – inbox abhi check karo\n"
         "/delete – apne saare active mails delete\n"
         "/limits – aaj ka usage\n"
+        "/invite – dosto ko invite karo, limit badhao\n"
+        "/support – support se contact karo\n"
         "/providers – available mail services\n"
         "/help – ye message", reply_markup=KB)
 
@@ -103,11 +139,11 @@ async def help_(m: Message):
 async def new_mail(m: Message, manager: Manager):
     uid = m.from_user.id
     async with _locks[uid]:  # stops double-click spam
-        is_admin = db.is_unlimited(uid)
-        limit = db.S()["daily_gen"]
+        gl, _ = await db.limits_for(uid)
         used = await db.used(uid, "gen")
-        if not is_admin and used >= limit:
-            await m.answer(f"🚫 Aaj ki limit khatam ({used}/{limit}). Kal 12:00 AM (IST) ko reset hogi.")
+        if gl is not None and used >= gl:
+            await m.answer(f"🚫 Aaj ki limit khatam ({used}/{gl}). Kal 12:00 AM (IST) ko reset hogi.\n"
+                           f"🎁 Abhi limit badhane ke liye /invite use karo.")
             return
         wait = await m.answer("⏳ Mail ban raha hai…")
         mb = await manager.create_mailbox(uid)
@@ -117,7 +153,7 @@ async def new_mail(m: Message, manager: Manager):
         await db.bump(uid, "gen")
         p = providers.BY_NAME[mb["provider"]]
         warn = "\n⚠️ <i>Public inbox: is address ko jaanne wala koi bhi padh sakta hai. Sensitive kaam ke liye mat use karo.</i>" if p.public else ""
-        left = "∞" if is_admin else f"{used + 1}/{limit}"
+        left = "∞" if gl is None else f"{used + 1}/{gl}"
         await wait.edit_text(
             f"✅ <b>New Mail Ready</b>\n\n📧 <code>{esc(mb['address'])}</code>\n"
             f"🌐 Provider: {p.label}\n⏳ Valid: ~{config.MAIL_TTL_MIN} min\n📊 Aaj bane: {left}\n\n"
@@ -170,12 +206,69 @@ async def delete(m: Message):
 
 @router.message(Command("limits"))
 async def limits(m: Message):
-    g, r = await db.used(m.from_user.id, "gen"), await db.used(m.from_user.id, "recv")
-    s = db.S()
-    inf = db.is_unlimited(m.from_user.id)
-    gl, rl = ("∞", "∞") if inf else (s["daily_gen"], s["daily_recv"])
-    await m.answer(f"📊 <b>Aaj ka usage</b>\n📧 Mails created: {g}/{gl}\n📩 Messages received: {r}/{rl}\n"
-                   "🔄 Reset: 12:00 AM IST")
+    uid = m.from_user.id
+    g, r = await db.used(uid, "gen"), await db.used(uid, "recv")
+    gl, rl = await db.limits_for(uid)
+    bu = await db.boost_until(uid)
+    boost = f"\n🚀 Invite boost active till: {ist(bu)}" if bu and gl is not None else ""
+    await m.answer(f"📊 <b>Aaj ka usage</b>\n📧 Mails created: {g}/{gl if gl is not None else '∞'}\n"
+                   f"📩 Messages received: {r}/{rl if rl is not None else '∞'}{boost}\n🔄 Reset: 12:00 AM IST")
+
+
+@router.message(Command("invite"))
+async def invite(m: Message):
+    uid = m.from_user.id
+    me = await m.bot.me()
+    link = f"https://t.me/{me.username}?start=ref_{uid}"
+    u = await db.get_user(uid) or {}
+    bu = await db.boost_until(uid)
+    status = f"\n🚀 Boost active till: <b>{ist(bu)}</b>" if bu else ""
+    share = "https://t.me/share/url?url=" + quote(link) + "&text=" + quote("Free temp mail bot 📧 – OTP aur signup ke liye")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📤 Share link", url=share)]])
+    await m.answer(
+        f"🎁 <b>Invite & Earn</b>\n\n"
+        f"Har naye user ke liye jo tumhare link se join karke verify kare, tumhe milenge "
+        f"<b>{config.BOOST_DAYS} din</b> tak <b>{config.BOOST_GEN} mails/day</b> (normal: {db.S()['daily_gen']}).\n"
+        f"Boost days ek ke upar ek jud jate hain.\n\n"
+        f"🔗 Tumhara link:\n<code>{link}</code>\n\n"
+        f"👥 Successful invites: <b>{u.get('ref_count', 0)}</b>{status}",
+        reply_markup=kb, disable_web_page_preview=True)
+
+
+# ---------------- support ----------------
+@router.message(Command("support"))
+async def support(m: Message, state: FSMContext):
+    await state.set_state(Sup.waiting)
+    await m.answer("🆘 <b>Support</b>\nApni problem likh ke bhejo (text ya screenshot). Cancel: /cancel")
+
+
+@router.message(Command("cancel"))
+async def ucancel(m: Message, state: FSMContext):
+    await state.clear()
+    await m.answer("Cancelled.", reply_markup=KB)
+
+
+@router.message(Sup.waiting)
+async def support_send(m: Message, state: FSMContext):
+    uid = m.from_user.id
+    if time.time() - _last_support.get(uid, 0) < 30:
+        await m.answer("⏱ Thoda ruko, 30 sec baad dobara bhejo.")
+        return
+    await state.clear()
+    _last_support[uid] = time.time()
+    await db.add_support(uid, m.text or m.caption or "[media]")
+    head = (f"📩 <b>Support message</b>\n👤 {esc(m.from_user.full_name)} (@{esc(m.from_user.username or '-')})\n"
+            f"🆔 <code>{uid}</code>\n↩️ <code>/reply {uid} your message</code>")
+    sent = 0
+    for aid in config.ADMIN_IDS:
+        try:
+            await m.bot.send_message(aid, head)
+            await m.copy_to(aid)
+            sent += 1
+        except Exception:
+            pass
+    await m.answer("✅ Support ko message bhej diya. Jawab isi bot me aayega." if sent
+                   else "⚠️ Abhi support available nahi hai, baad me try karo.", reply_markup=KB)
 
 
 @router.message(Command("providers"))
