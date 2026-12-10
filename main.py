@@ -22,6 +22,7 @@ USER_CMDS = [
     BotCommand(command="inbox", description="Last messages"),
     BotCommand(command="refresh", description="Inbox check"),
     BotCommand(command="delete", description="Mails delete"),
+    BotCommand(command="profile", description="Meri profile & stats"),
     BotCommand(command="limits", description="Aaj ka usage"),
     BotCommand(command="invite", description="Invite & limit badhao"),
     BotCommand(command="support", description="Support se baat karo"),
