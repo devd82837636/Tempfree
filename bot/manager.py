@@ -136,12 +136,13 @@ class Manager:
     async def deliver(self, mb, m):
         uid = mb["user_id"]
         await db.add_seen(mb["_id"], m.id)
-        if not db.is_unlimited(uid) and await db.used(uid, "recv") >= db.S()["daily_recv"]:
+                _, rl = await db.limits_for(uid)
+        if rl is not None and await db.used(uid, "recv") >= rl:
             if not await db.recv_notified(uid):
                 await db.set_recv_notified(uid)
                 try:
                     await self.bot.send_message(
-                        uid, f"🚫 Aaj ki receive limit ({db.S()['daily_recv']} messages) khatam. Kal reset hogi.")
+                        uid, f"🚫 Aaj ki receive limit ({rl} messages) khatam. Kal reset hogi.\n🎁 Limit badhane ke liye /invite use karo.")
                 except Exception:
                     pass
             return
