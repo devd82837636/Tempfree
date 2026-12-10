@@ -136,7 +136,7 @@ class Manager:
     async def deliver(self, mb, m):
         uid = mb["user_id"]
         await db.add_seen(mb["_id"], m.id)
-                _, rl = await db.limits_for(uid)
+        _, rl = await db.limits_for(uid)
         if rl is not None and await db.used(uid, "recv") >= rl:
             if not await db.recv_notified(uid):
                 await db.set_recv_notified(uid)
