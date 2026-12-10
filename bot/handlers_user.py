@@ -127,6 +127,7 @@ async def help_(m: Message):
         "/inbox – last 5 received messages\n"
         "/refresh – inbox abhi check karo\n"
         "/delete – apne saare active mails delete\n"
+        "/profile – tumhari profile aur stats\n"
         "/limits – aaj ka usage\n"
         "/invite – dosto ko invite karo, limit badhao\n"
         "/support – support se contact karo\n"
@@ -213,6 +214,31 @@ async def limits(m: Message):
     boost = f"\n🚀 Invite boost active till: {ist(bu)}" if bu and gl is not None else ""
     await m.answer(f"📊 <b>Aaj ka usage</b>\n📧 Mails created: {g}/{gl if gl is not None else '∞'}\n"
                    f"📩 Messages received: {r}/{rl if rl is not None else '∞'}{boost}\n🔄 Reset: 12:00 AM IST")
+
+
+@router.message(Command("profile"))
+async def profile(m: Message):
+    u = m.from_user
+    uid = u.id
+    doc = await db.get_user(uid) or {}
+    gl, rl = await db.limits_for(uid)
+    g, r = await db.used(uid, "gen"), await db.used(uid, "recv")
+    active = len(await db.user_active(uid))
+    bu = await db.boost_until(uid)
+    lim = lambda x: "∞" if x is None else x
+    text = (
+        "👤 <b>Profile</b>\n\n"
+        f"🆔 ID: <code>{uid}</code>\n"
+        f"📛 Name: {esc(u.full_name)}\n\n"
+        f"📬 Active addresses: <b>{active}/{lim(gl)}</b>\n"
+        f"🆕 New addresses today: <b>{g}/{lim(gl)}</b>\n"
+        f"✏️ Custom name: <b>not available</b>\n"
+        f"📩 Mails today: <b>{r}/{lim(rl)}</b>\n"
+        f"👥 Referrals: <b>{doc.get('ref_count', 0)}</b>"
+    )
+    if bu and gl is not None:
+        text += f"\n\n🚀 Invite boost active till: {ist(bu)}"
+    await m.answer(text + "\n\n🎁 Limit badhane ke liye /invite")
 
 
 @router.message(Command("invite"))
