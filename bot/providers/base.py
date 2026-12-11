@@ -20,6 +20,20 @@ class ProviderError(Exception):
     pass
 
 
+class NameTaken(ProviderError):
+    """Custom address name already used."""
+
+
+def pick(d, *keys):
+    """Tolerant list extraction: API may return a bare list or {key: [...]}."""
+    if isinstance(d, list):
+        return d
+    for k in keys:
+        if isinstance(d, dict) and isinstance(d.get(k), list):
+            return d[k]
+    return []
+
+
 async def req(http, method, url, *, as_text=False, **kw):
     async with http.request(method, url, timeout=_TIMEOUT, **kw) as r:
         if r.status >= 400:
@@ -42,6 +56,7 @@ class Provider:
     public = False        # True = anyone can read this inbox
     key_env = ()          # env vars needed (free keys). Provider stays off if missing
     experimental = False  # endpoint not verified live; auto-disables on failures
+    supports_custom = False  # can create address with user-chosen name
 
     def available(self):
         return all(os.getenv(k) for k in self.key_env)
