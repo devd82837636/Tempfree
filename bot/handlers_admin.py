@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from aiogram import F, Router
+from aiogram import BaseMiddleware, F, Router
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, Filter
 from aiogram.fsm.context import FSMContext
@@ -25,6 +25,25 @@ class IsAdmin(Filter):
 
 router.message.filter(IsAdmin())
 router.callback_query.filter(IsAdmin())
+
+
+class DropState(BaseMiddleware):
+    """Admin koi command / New Mail / panel button dabaye to purana pending input cancel.
+    Warna /userinfo ya /reply jaisi command broadcast me chali jati thi."""
+
+    async def __call__(self, handler, event, data):
+        user, state = event.from_user, data.get("state")
+        if state and user and user.id in config.ADMIN_IDS:
+            if isinstance(event, Message):
+                text = event.text or ""
+                leave = text.startswith("/") or text == "📧 New Mail"
+            else:  # adm:cm: ko pichle step ka data chahiye
+                cd = event.data or ""
+                leave = cd.startswith("adm:") and not cd.startswith("adm:cm:")
+            if leave:
+                await state.set_state(None)
+                data["raw_state"] = None
+        return await handler(event, data)
 
 
 class A(StatesGroup):
@@ -148,7 +167,10 @@ async def ban_do(m: Message, state: FSMContext):
     if not (m.text or "").strip().isdigit():
         await m.answer("❌ Valid numeric ID bhejo.", reply_markup=back_kb())
         return
-    ok = await db.set_ban(int(m.text), flag)
+    uid = int(m.text)
+    ok = await db.set_ban(uid, flag)
+    if ok and flag:
+        await db.deactivate_user(uid)  # banned user ke active mails bhi band
     await m.answer(("✅ Done" if ok else "❌ User DB me nahi mila"), reply_markup=back_kb())
 
 
