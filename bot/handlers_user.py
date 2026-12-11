@@ -1,18 +1,20 @@
 import asyncio
 import logging
+import re
 import time
 from collections import defaultdict
 from urllib.parse import quote
 
 from aiogram import BaseMiddleware, F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton, InlineKeyboardMarkup,
                            KeyboardButton, Message, ReplyKeyboardMarkup)
 
 from . import config, db, forcesub, providers
-from .manager import Manager
+from .manager import Manager, copy_button
+from .providers.base import NameTaken
 from .utils import esc, ist
 
 log = logging.getLogger(__name__)
@@ -129,15 +131,16 @@ async def help_(m: Message):
         "/delete – apne saare active mails delete\n"
         "/profile – tumhari profile aur stats\n"
         "/limits – aaj ka usage\n"
+        "/custom – apni pasand ka naam (invite boost wale)\n"
+        "/extend – mail ka time badhao\n"
         "/invite – dosto ko invite karo, limit badhao\n"
+        "/top – top inviters leaderboard\n"
         "/support – support se contact karo\n"
         "/providers – available mail services\n"
         "/help – ye message", reply_markup=KB)
 
 
-@router.message(Command("new"))
-@router.message(F.text == NEW_BTN)
-async def new_mail(m: Message, manager: Manager):
+async def make_mail(m: Message, manager: Manager, name=None):
     uid = m.from_user.id
     async with _locks[uid]:  # stops double-click spam
         gl, _ = await db.limits_for(uid)
@@ -147,7 +150,11 @@ async def new_mail(m: Message, manager: Manager):
                            f"🎁 Abhi limit badhane ke liye /invite use karo.")
             return
         wait = await m.answer("⏳ Mail ban raha hai…")
-        mb = await manager.create_mailbox(uid)
+        try:
+            mb = await manager.create_mailbox(uid, name)
+        except NameTaken:
+            await wait.edit_text("❌ Ye naam pehle se liya ja chuka hai, koi dusra naam try karo. (Limit cut nahi hui)")
+            return
         if not mb:
             await wait.edit_text("⚠️ Abhi koi provider available nahi hai. Thodi der baad try karo. (Limit cut nahi hui)")
             return
@@ -155,10 +162,50 @@ async def new_mail(m: Message, manager: Manager):
         p = providers.BY_NAME[mb["provider"]]
         warn = "\n⚠️ <i>Public inbox: is address ko jaanne wala koi bhi padh sakta hai. Sensitive kaam ke liye mat use karo.</i>" if p.public else ""
         left = "∞" if gl is None else f"{used + 1}/{gl}"
+        btn = copy_button(mb["address"], "📋 Copy address")
         await wait.edit_text(
             f"✅ <b>New Mail Ready</b>\n\n📧 <code>{esc(mb['address'])}</code>\n"
-            f"🌐 Provider: {p.label}\n⏳ Valid: ~{config.MAIL_TTL_MIN} min\n📊 Aaj bane: {left}\n\n"
-            f"Mail aate hi yahan aa jayegi 📩{warn}")
+            f"🌐 Provider: {p.label}\n⏳ Valid: ~{config.MAIL_TTL_MIN} min (/extend se badhao)\n📊 Aaj bane: {left}\n\n"
+            f"Mail aate hi yahan aa jayegi 📩{warn}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[btn]]) if btn else None)
+
+
+@router.message(Command("new"))
+@router.message(F.text == NEW_BTN)
+async def new_mail(m: Message, manager: Manager):
+    await make_mail(m, manager)
+
+
+@router.message(Command("custom"))
+async def custom(m: Message, command: CommandObject, manager: Manager):
+    gl, _ = await db.limits_for(m.from_user.id)
+    if not (gl is None or await db.boost_until(m.from_user.id)):
+        await m.answer("🔒 Custom name sirf <b>invite boost</b> active hone par milta hai.\n🎁 /invite karo aur unlock karo!")
+        return
+    name = (command.args or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{3,19}", name):
+        await m.answer("Use: <code>/custom myname</code>\n4-20 characters: a-z, 0-9, . _ -")
+        return
+    await make_mail(m, manager, name)
+
+
+@router.message(Command("extend"))
+async def extend(m: Message):
+    n = await db.extend_user(m.from_user.id)
+    await m.answer(f"⏳ {n} mail ka time +{config.MAIL_TTL_MIN} min badh gaya. (Ek mail ke liye max 3 baar)" if n
+                   else "Koi mail extend nahi hua (active mail nahi hai ya 3 baar extend ho chuka).")
+
+
+@router.message(Command("top"))
+async def top(m: Message):
+    rows = await db.top_referrers(10)
+    if not rows:
+        await m.answer("Abhi leaderboard khali hai. /invite karke pehle bano! 🏆")
+        return
+    medals = ["🥇", "🥈", "🥉"] + ["🔹"] * 7
+    lines = [f"{medals[i]} {esc((r.get('name') or 'User').split()[0][:10])} — <b>{r['ref_count']}</b> invites"
+             for i, r in enumerate(rows)]
+    await m.answer("🏆 <b>Top Inviters</b>\n\n" + "\n".join(lines))
 
 
 @router.message(Command("mymails"))
@@ -226,13 +273,14 @@ async def profile(m: Message):
     active = len(await db.user_active(uid))
     bu = await db.boost_until(uid)
     lim = lambda x: "∞" if x is None else x
+    custom_ok = gl is None or bool(bu)
     text = (
         "👤 <b>Profile</b>\n\n"
         f"🆔 ID: <code>{uid}</code>\n"
         f"📛 Name: {esc(u.full_name)}\n\n"
         f"📬 Active addresses: <b>{active}/{lim(gl)}</b>\n"
         f"🆕 New addresses today: <b>{g}/{lim(gl)}</b>\n"
-        f"✏️ Custom name: <b>not available</b>\n"
+        f"✏️ Custom name: <b>{'available (/custom name)' if custom_ok else 'not available (invite se unlock)'}</b>\n"
         f"📩 Mails today: <b>{r}/{lim(rl)}</b>\n"
         f"👥 Referrals: <b>{doc.get('ref_count', 0)}</b>"
     )
