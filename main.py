@@ -1,15 +1,16 @@
 import asyncio
 import logging
+import os
 
 import aiohttp
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, BotCommandScopeChat
+from aiogram.types import BotCommand, BotCommandScopeChat, BufferedInputFile
 from aiohttp import web
 
-from bot import config, db, handlers_admin, handlers_admin2, handlers_user
+from bot import backup, config, db, handlers_admin, handlers_admin2, handlers_user
 from bot.manager import Manager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -24,7 +25,10 @@ USER_CMDS = [
     BotCommand(command="delete", description="Mails delete"),
     BotCommand(command="profile", description="Meri profile & stats"),
     BotCommand(command="limits", description="Aaj ka usage"),
+    BotCommand(command="custom", description="Custom mail name"),
+    BotCommand(command="extend", description="Mail ka time badhao"),
     BotCommand(command="invite", description="Invite & limit badhao"),
+    BotCommand(command="top", description="Top inviters"),
     BotCommand(command="support", description="Support se baat karo"),
     BotCommand(command="providers", description="Mail services"),
     BotCommand(command="help", description="Help"),
@@ -46,6 +50,21 @@ async def self_ping(http):
                 pass
         except Exception as e:
             log.warning("self ping failed: %s", e)
+
+
+async def auto_backup(bot):
+    """Daily DB backup sent to the first admin (set AUTO_BACKUP=0 to disable)."""
+    if os.getenv("AUTO_BACKUP", "1") != "1" or not config.ADMIN_IDS:
+        return
+    await asyncio.sleep(600)
+    while True:
+        try:
+            raw = await backup.make()
+            await bot.send_document(min(config.ADMIN_IDS), BufferedInputFile(raw, filename=f"auto_backup_{db.today()}.json"),
+                                    caption="💾 Daily auto-backup. Restore: file pe reply karke /restore")
+        except Exception as e:
+            log.warning("auto backup failed: %s", e)
+        await asyncio.sleep(86400)
 
 
 async def main():
@@ -80,7 +99,8 @@ async def main():
         except Exception:
             pass
 
-    tasks = [asyncio.create_task(manager.run()), asyncio.create_task(self_ping(http))]
+    tasks = [asyncio.create_task(manager.run()), asyncio.create_task(self_ping(http)),
+             asyncio.create_task(auto_backup(bot))]
     try:
         await dp.start_polling(bot, allowed_updates=["message", "callback_query", "chat_join_request"])
     finally:
