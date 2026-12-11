@@ -58,7 +58,7 @@ class A(StatesGroup):
 
 def panel_kb():
     b = InlineKeyboardBuilder()
-    for t, c in [("📊 Stats", "stats"), ("📢 Broadcast", "bc"), ("🚫 Ban", "ban"), ("✅ Unban", "unban"),
+    for t, c in [("📊 Stats", "stats"), ("📈 Daily Report", "report"), ("📢 Broadcast", "bc"), ("🚫 Ban", "ban"), ("✅ Unban", "unban"),
                  ("📡 Force-Sub Channels", "chs"), ("🔌 Providers", "prov"), ("⚙️ Limits", "lim"), ("🎁 Full Access", "vip"),
                  ("👤 User Info", "uinfo"), ("💬 Reply to user", "reply"), ("🔑 API Keys", "keys"),
                  ("💾 Backup", "backup"), ("♻️ Restore", "restore")]:
@@ -78,7 +78,7 @@ PANEL = ("🛠 <b>Admin Panel</b>\nSab admin features yahin hain.\n\n"
          "<code>/userinfo id|@username</code>\n"
          "<code>/broadcast text</code> (ya kisi message pe reply karke /broadcast)\n"
          "<code>/reply user_id text</code>\n"
-         "<code>/api_keys</code> · <code>/backup</code> · <code>/restore</code> (backup file pe reply)")
+         "<code>/report</code> · <code>/api_keys</code> · <code>/backup</code> · <code>/restore</code> (backup file pe reply)")
 
 
 @router.message(Command("cancel"))
