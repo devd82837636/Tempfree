@@ -10,7 +10,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat, BufferedInputFile
 from aiohttp import web
 
-from bot import backup, config, db, handlers_admin, handlers_admin2, handlers_user
+from bot import backup, config, db, handlers_admin, handlers_admin2, handlers_user, report
 from bot.manager import Manager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -104,6 +104,8 @@ async def main():
 
     tasks = [asyncio.create_task(manager.run()), asyncio.create_task(self_ping(http)),
              asyncio.create_task(auto_backup(bot))]
+    if os.getenv("AUTO_REPORT", "1") == "1":
+        tasks.append(asyncio.create_task(report.run(bot, manager)))
     try:
         await dp.start_polling(bot, allowed_updates=["message", "callback_query", "chat_join_request"])
     finally:
