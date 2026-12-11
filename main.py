@@ -78,6 +78,9 @@ async def main():
 
     dp = Dispatcher(storage=MemoryStorage())
     dp["manager"] = manager
+    # Dispatcher level pe, taaki teeno routers ko cleared state dikhe
+    dp.message.outer_middleware(handlers_admin.DropState())
+    dp.callback_query.outer_middleware(handlers_admin.DropState())
     dp.include_router(handlers_admin.router)
     dp.include_router(handlers_admin2.router)
     dp.include_router(handlers_user.router)
@@ -90,7 +93,7 @@ async def main():
     await web.TCPSite(runner, "0.0.0.0", config.PORT).start()
     log.info("health server on :%s", config.PORT)
 
-    await bot.delete_webhook(drop_pending_updates=True)
+    await bot.delete_webhook(drop_pending_updates=False)  # restart ke time aayi join requests na khoye
     await bot.set_my_commands(USER_CMDS)
     for aid in config.ADMIN_IDS:  # /admin visible only to admins
         try:
