@@ -54,3 +54,16 @@ def fmt_mail(address, sender, subject, body, otp=None, limit=2500):
 def ist(dt):
     from datetime import timedelta
     return (dt + timedelta(hours=5, minutes=30)).strftime("%d %b, %I:%M %p IST")
+
+
+_URL_RE = re.compile(r"https?://[^\s<>()\"']+")
+_KEYWORDS = ("verify", "confirm", "activate", "validate", "token", "reset", "magic", "signin", "login", "auth")
+
+
+def pick_link(text):
+    """Best verification-looking link (only keyword links, never random tracking URLs)."""
+    for u in _URL_RE.findall(text or ""):
+        u = u.rstrip(".,;")
+        if len(u) <= 500 and any(k in u.lower() for k in _KEYWORDS):
+            return u
+    return None
