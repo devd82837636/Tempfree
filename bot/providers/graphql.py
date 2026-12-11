@@ -1,7 +1,7 @@
 import os
 
 from ..utils import html_to_text, rand_name
-from .base import Provider, ProviderError, Msg, req
+from .base import MailboxGone, Provider, ProviderError, Msg, req
 
 
 class Dropmail(Provider):
@@ -33,7 +33,7 @@ class Dropmail(Provider):
         d = await self._q(http, "query($id:ID!){session(id:$id){mails{id fromAddr headerSubject text}}}",
                           {"id": creds["sid"]})
         if not d.get("session"):
-            raise ProviderError("session expired")
+            raise MailboxGone("session expired")
         return [Msg(m["id"], m.get("fromAddr", "?"), m.get("headerSubject", ""), m.get("text") or "")
                 for m in d["session"]["mails"] if m["id"] not in seen]
 
