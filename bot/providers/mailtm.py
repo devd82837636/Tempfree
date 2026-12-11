@@ -1,22 +1,28 @@
 from ..utils import html_to_text, rand_name
 import random
-from .base import Provider, ProviderError, Msg, req
+from .base import NameTaken, Provider, ProviderError, Msg, req
 
 
 class MailTm(Provider):
     name = "mailtm"
     label = "Mail.tm"
     base = "https://api.mail.tm"
+    supports_custom = True
 
-    async def create(self, http):
+    async def create(self, http, name=None):
         d = await req(http, "GET", f"{self.base}/domains")
         items = d.get("hydra:member", []) if isinstance(d, dict) else d
         doms = [x["domain"] for x in items if x.get("isActive", True)]
         if not doms:
             raise ProviderError("no domains")
-        addr = f"{rand_name(10)}@{random.choice(doms)}"
+        addr = f"{name or rand_name(10)}@{random.choice(doms)}"
         pw = rand_name(16)
-        await req(http, "POST", f"{self.base}/accounts", json={"address": addr, "password": pw})
+        try:
+            await req(http, "POST", f"{self.base}/accounts", json={"address": addr, "password": pw})
+        except ProviderError as e:
+            if name and "422" in str(e):
+                raise NameTaken(addr)
+            raise
         t = await req(http, "POST", f"{self.base}/token", json={"address": addr, "password": pw})
         return addr, {"token": t["token"]}
 
