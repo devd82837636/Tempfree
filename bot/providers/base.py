@@ -24,6 +24,10 @@ class NameTaken(ProviderError):
     """Custom address name already used."""
 
 
+class MailboxGone(ProviderError):
+    """Sirf ye ek inbox expire hua, provider theek hai."""
+
+
 def pick(d, *keys):
     """Tolerant list extraction: API may return a bare list or {key: [...]}."""
     if isinstance(d, list):
