@@ -30,9 +30,33 @@ def html_to_text(s):
     return s.strip()
 
 
+_OTP_KEY = re.compile(r"(?i)\b(?:otp|code|pin|passcode|verification|one[- ]time)\b")
+# 4-8 digits, ya "123 456" / "123-456". Sentence ke end ka . , allowed hai, 12.50 jaisa decimal nahi
+_OTP_NUM = re.compile(r"(?<![\w.,])(\d{3}[ -]\d{3}|\d{4,8})(?!\w|[.,]\d)")
+_YEAR = re.compile(r"(?:19|20)\d\d")
+
+
 def find_otp(text):
-    m = re.search(r"(?<![\w.])(\d{4,8})(?![\w.])", text or "")
-    return m.group(1) if m else None
+    text = re.sub(r"https?://\S+", " ", text or "")  # link ke andar ke number OTP nahi hote
+    nums = list(_OTP_NUM.finditer(text))
+    keys = [k.span() for k in _OTP_KEY.finditer(text)]
+    best = None
+    for n in nums:
+        for start, end in keys:
+            after = n.start() >= end
+            dist = n.start() - end if after else start - n.end()
+            if not 0 <= dist <= 60:
+                continue
+            score = dist + (0 if after else 10) + (100 if _YEAR.fullmatch(n.group(1)) else 0)
+            if best is None or score < best[0]:
+                best = (score, n.group(1))
+    if best:
+        return re.sub(r"[ -]", "", best[1])
+    for n in nums:  # koi keyword nahi: pehla number jo saal na ho (3-3 format skip)
+        v = n.group(1)
+        if v.isdigit() and not _YEAR.fullmatch(v):
+            return v
+    return None
 
 
 def fmt_mail(address, sender, subject, body, otp=None, limit=2500):
