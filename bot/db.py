@@ -198,9 +198,15 @@ async def add_mailbox(user_id, provider, address, creds, first_poll_in):
     return doc
 
 
-async def due_mailboxes(limit=20):
-    cur = mailboxes.find({"active": True, "next_poll": {"$lte": utcnow()}}).limit(limit)
-    return await cur.to_list(limit)
+async def due_mailboxes(limit=200, skip_providers=()):
+    q = {"active": True, "next_poll": {"$lte": utcnow()}}
+    if skip_providers:
+        q["provider"] = {"$nin": list(skip_providers)}
+    return await mailboxes.find(q).sort("next_poll", 1).limit(limit).to_list(limit)
+
+
+async def get_mailbox(mid):
+    return await mailboxes.find_one({"_id": mid})
 
 
 async def set_next_poll(mid, when):
