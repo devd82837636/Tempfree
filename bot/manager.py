@@ -6,6 +6,9 @@ Throttle layers (so small-quota providers don't die):
   2. Per-provider: at least PROVIDER_MIN_GAP seconds between ANY two requests.
   3. Circuit breaker: 3 consecutive failures -> provider paused for 10 min.
   4. next_poll is written BEFORE the request, so crashes never cause hammering.
+
+Providers are polled in parallel (one worker per provider), so a slow provider
+only delays its own mailboxes.
 """
 import asyncio
 import logging
@@ -68,6 +71,9 @@ class Manager:
         self.rr = 0
         self.throttle = Throttle(config.PROVIDER_MIN_GAP)
         self.state = {p.name: {"fails": 0, "until": 0.0, "ok": 0, "pauses": 0} for p in providers.ALL}
+        self.workers = {}    # provider name -> running task
+        self.polling = set()  # mailbox ids being polled right now
+        self.user_locks = defaultdict(asyncio.Lock)
 
     # ---------- provider health ----------
     def cooling(self, p):
@@ -121,15 +127,47 @@ class Manager:
     # ---------- polling loop ----------
     async def run(self):
         log.info("poll scheduler started")
-        while True:
+        try:
+            while True:
+                try:
+                    await self.tick()
+                except Exception:
+                    log.exception("tick failed")
+                await asyncio.sleep(config.TICK_SECONDS)
+        finally:
+            for t in self.workers.values():
+                t.cancel()
+
+    async def tick(self):
+        """Start one worker per provider that has due mailboxes and is not already busy."""
+        self.workers = {k: t for k, t in self.workers.items() if not t.done()}
+        batches = defaultdict(list)
+        for mb in await db.due_mailboxes(200, list(self.workers)):
+            if len(batches[mb["provider"]]) < 10:
+                batches[mb["provider"]].append(mb)
+        for name, batch in batches.items():
+            self.workers[name] = asyncio.create_task(self._work(batch))
+
+    async def _work(self, batch):
+        for mb in batch:
             try:
-                for mb in await db.due_mailboxes(20):
-                    await self.poll(mb)
+                await self.poll(mb)
             except Exception:
-                log.exception("tick failed")
-            await asyncio.sleep(config.TICK_SECONDS)
+                log.exception("poll failed for %s", mb.get("address"))
 
     async def poll(self, mb):
+        key = mb["_id"]
+        if key in self.polling:  # /refresh aur scheduler ek saath: duplicate mail mat bhejo
+            return
+        self.polling.add(key)
+        try:
+            fresh = await db.get_mailbox(key)  # queue me rehte hue delete/seen badal sakta hai
+            if fresh and fresh.get("active"):
+                await self._poll(fresh)
+        finally:
+            self.polling.discard(key)
+
+    async def _poll(self, mb):
         now = db.utcnow()
         if now >= mb["expires_at"]:
             await db.deactivate(mb["_id"])
@@ -171,6 +209,10 @@ class Manager:
         return True
 
     async def deliver(self, mb, m):
+        async with self.user_locks[mb["user_id"]]:  # receive limit sahi gine
+            await self._deliver(mb, m)
+
+    async def _deliver(self, mb, m):
         uid = mb["user_id"]
         await db.add_seen(mb["_id"], m.id)
         _, rl = await db.limits_for(uid)
