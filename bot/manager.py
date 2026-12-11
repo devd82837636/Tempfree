@@ -22,7 +22,7 @@ except ImportError:  # very old aiogram
     CopyTextButton = None
 
 from . import config, db, providers
-from .providers.base import NameTaken
+from .providers.base import MailboxGone, NameTaken
 from .utils import find_otp, fmt_mail, pick_link
 
 log = logging.getLogger(__name__)
@@ -147,6 +147,14 @@ class Manager:
             await self.throttle.wait(p.name)
             msgs = await asyncio.wait_for(
                 p.fetch(self.http, mb["address"], mb.get("creds", {}), set(mb.get("seen", []))), 45)
+        except MailboxGone:
+            await db.deactivate(mb["_id"])
+            try:
+                await self.bot.send_message(
+                    mb["user_id"], f"⌛ Mail provider ki taraf se expire ho gaya: <code>{mb['address']}</code>\nNaya mail bana lo.")
+            except Exception:
+                pass
+            return
         except Exception as e:
             self._fail(p, e)
             return
