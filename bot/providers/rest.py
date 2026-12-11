@@ -1,7 +1,7 @@
 import random
 
 from ..utils import html_to_text, rand_name
-from .base import Provider, ProviderError, Msg, req, mid
+from .base import MailboxGone, Provider, Msg, req, mid
 
 
 class TempMailPlus(Provider):
@@ -62,7 +62,7 @@ class TempMailLol(Provider):
     async def fetch(self, http, address, creds, seen):
         d = await req(http, "GET", f"{self.api}/inbox", params={"token": creds["token"]})
         if d.get("expired"):
-            raise ProviderError("inbox expired")
+            raise MailboxGone("inbox expired")
         out = []
         for m in d.get("emails", []):
             i = mid(m.get("from"), m.get("subject"), m.get("date"))
