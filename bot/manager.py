@@ -14,9 +14,16 @@ from collections import defaultdict
 from datetime import timedelta
 
 from aiogram.exceptions import TelegramForbiddenError
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+try:
+    from aiogram.types import CopyTextButton
+except ImportError:  # very old aiogram
+    CopyTextButton = None
 
 from . import config, db, providers
-from .utils import find_otp, fmt_mail
+from .providers.base import NameTaken
+from .utils import find_otp, fmt_mail, pick_link
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +42,21 @@ class Throttle:
             self.last[key] = time.monotonic()
 
 
+def copy_button(text, label):
+    if CopyTextButton is None:
+        return None
+    return InlineKeyboardButton(text=label, copy_text=CopyTextButton(text=text))
+
+
+def mail_keyboard(otp, link):
+    rows = []
+    if otp and copy_button(otp, ""):
+        rows.append([copy_button(otp, f"📋 Copy OTP {otp}")])
+    if link:
+        rows.append([InlineKeyboardButton(text="🔗 Open verification link", url=link)])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
 def interval_for_age(age_s):
     base = 30 if age_s < 300 else 60 if age_s < 1800 else 120
     return max(base, config.MIN_POLL_SECONDS)
@@ -45,7 +67,7 @@ class Manager:
         self.bot, self.http = bot, http
         self.rr = 0
         self.throttle = Throttle(config.PROVIDER_MIN_GAP)
-        self.state = {p.name: {"fails": 0, "until": 0.0, "ok": 0} for p in providers.ALL}
+        self.state = {p.name: {"fails": 0, "until": 0.0, "ok": 0, "pauses": 0} for p in providers.ALL}
 
     # ---------- provider health ----------
     def cooling(self, p):
@@ -59,28 +81,35 @@ class Manager:
         st["fails"] += 1
         log.warning("provider %s failed (%s/3): %s", p.name, st["fails"], e)
         if st["fails"] >= 3:
-            st["until"] = time.monotonic() + 600
+            # exponential backoff: 10 min, 20, 40 ... max 6 h (reset on first success)
+            st["pauses"] += 1
+            wait = min(600 * 2 ** (st["pauses"] - 1), 21600)
+            st["until"] = time.monotonic() + wait
             st["fails"] = 0
-            log.error("provider %s paused for 10 min", p.name)
+            log.error("provider %s paused for %s min", p.name, wait // 60)
 
     def _ok(self, p):
         self.state[p.name]["fails"] = 0
+        self.state[p.name]["pauses"] = 0
         self.state[p.name]["ok"] += 1
 
     def reset_health(self):
         for st in self.state.values():
-            st.update(fails=0, until=0.0)
+            st.update(fails=0, until=0.0, pauses=0)
 
     # ---------- create (round-robin) ----------
-    async def create_mailbox(self, user_id):
+    async def create_mailbox(self, user_id, name=None):
         n = len(providers.ALL)
         for i in range(n):
             p = providers.ALL[(self.rr + i) % n]
-            if not self.usable(p):
+            if not self.usable(p) or (name and not p.supports_custom):
                 continue
             try:
                 await self.throttle.wait(p.name)
-                address, creds = await p.create(self.http)
+                coro = p.create(self.http, name) if name else p.create(self.http)
+                address, creds = await asyncio.wait_for(coro, 12)
+            except NameTaken:
+                raise
             except Exception as e:
                 self._fail(p, e)
                 continue
@@ -149,9 +178,17 @@ class Manager:
         await db.bump(uid, "recv")
         await db.store_message(uid, mb["address"], m.sender, m.subject, m.body)
         otp = find_otp(f"{m.subject} {m.body}")
+        text = fmt_mail(mb["address"], m.sender, m.subject, m.body, otp)
+        kb = mail_keyboard(otp, pick_link(m.body))
         try:
-            await self.bot.send_message(uid, fmt_mail(mb["address"], m.sender, m.subject, m.body, otp),
-                                        disable_web_page_preview=True)
+            try:
+                await self.bot.send_message(uid, text, disable_web_page_preview=True, reply_markup=kb)
+            except TelegramForbiddenError:
+                raise
+            except Exception:
+                if kb is None:
+                    raise
+                await self.bot.send_message(uid, text, disable_web_page_preview=True)  # retry w/o buttons
         except TelegramForbiddenError:
             await db.deactivate_user(uid)
         except Exception as e:
