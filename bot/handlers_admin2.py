@@ -11,8 +11,9 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from . import backup, config, db, providers
+from . import backup, config, db, providers, report
 from .handlers_admin import IsAdmin, back_kb
+from .manager import Manager
 from .utils import esc, ist
 
 log = logging.getLogger(__name__)
@@ -26,6 +27,18 @@ class B(StatesGroup):
     uinfo = State()
     reply = State()
     restore = State()
+
+
+# ---------------- daily report ----------------
+@router.message(Command("report"))
+async def report_cmd(m: Message, manager: Manager):
+    await m.answer(await report.build(manager))
+
+
+@router.callback_query(F.data == "adm:report")
+async def report_cb(cb: CallbackQuery, manager: Manager):
+    await cb.answer()
+    await cb.message.answer(await report.build(manager), reply_markup=back_kb())
 
 
 # ---------------- user info ----------------
