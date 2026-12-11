@@ -228,6 +228,22 @@ async def count_active():
     return await mailboxes.count_documents({"active": True})
 
 
+async def extend_user(uid, max_ext=3):
+    n = 0
+    for b in await user_active(uid):
+        if b.get("ext", 0) >= max_ext:
+            continue
+        await mailboxes.update_one(
+            {"_id": b["_id"]},
+            {"$set": {"expires_at": b["expires_at"] + timedelta(minutes=config.MAIL_TTL_MIN)}, "$inc": {"ext": 1}})
+        n += 1
+    return n
+
+
+async def top_referrers(n=10):
+    return await users.find({"ref_count": {"$gt": 0}}, {"name": 1, "ref_count": 1}).sort("ref_count", -1).limit(n).to_list(n)
+
+
 # ---------- stored messages (24h TTL) ----------
 async def store_message(uid, address, sender, subject, body):
     await messages.insert_one({"user_id": uid, "address": address, "sender": sender,
